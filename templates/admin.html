@@ -126,6 +126,7 @@
         <option value="">全部状态</option>
         <option value="unused" {% if status=='unused' %}selected{% endif %}>未使用</option>
         <option value="used" {% if status=='used' %}selected{% endif %}>已使用</option>
+        <option value="disabled" {% if status=='disabled' %}selected{% endif %}>已停用</option>
       </select>
       <select name="domain">
         <option value="">全部绑定</option>
@@ -544,7 +545,7 @@ document.querySelectorAll('.dev').forEach(function (btn) {
     var lines = ['卡密：' + (btn.dataset.code || ''), '当前设备上限：' + (btn.dataset.max === '0' ? '不限' : btn.dataset.max + ' 台'),
                  '已绑定设备：' + (devs.length ? devs.length + ' 台' : '无')];
     devs.forEach(function (d, i) { lines.push('  ' + (i + 1) + '. ' + d); });
-    var tip = lines.join('\n') + '\n\n输入新的设备上限（0=不限，留空=不修改）；如果要解绑全部设备，输入 clear：';
+    var tip = lines.join('\n') + '\n\n输入新的设备上限（0=不限）；输入 clear 解绑全部；输入 add:设备标识 可手动加一台设备（满了自动上限+1）：';
     uiPrompt(tip, '设备管理', '', function (txt) {
       var s = (txt || '').trim();
       if (!s) {
@@ -558,6 +559,18 @@ document.querySelectorAll('.dev').forEach(function (btn) {
       if (s.toLowerCase() === 'clear') {
         fetch('/admin/unbind/' + id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'device=__all__' })
           .then(function (r) { return r.json(); }).then(function (d) { uiAlert(d.message || '已解绑', '完成', function () { location.reload(); }); });
+        return;
+      }
+      if (/^add\s*:/i.test(s)) {
+        var dev = s.replace(/^add\s*:/i, '').trim();
+        if (!dev) { uiAlert('add: 后面要填设备标识', '格式不对'); return; }
+        btn.disabled = true;
+        fetch('/admin/add-device/' + id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'device=' + encodeURIComponent(dev) })
+          .then(function (r) { return r.json(); }).then(function (d) {
+            btn.disabled = false;
+            if (d.ok) uiAlert(d.message, '添加成功', function () { location.reload(); });
+            else uiAlert(d.message || '添加失败', '添加失败');
+          }).catch(function () { btn.disabled = false; uiAlert('网络错误', '失败'); });
         return;
       }
       var val = parseInt(s, 10);

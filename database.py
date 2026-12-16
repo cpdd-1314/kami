@@ -3,7 +3,31 @@ import sqlite3
 import secrets
 import hashlib
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+
+def _utc_now() -> datetime:
+    """统一使用 UTC，避免不同部署时区让卡密相差几个小时"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _parse_dt(value: str) -> datetime:
+    """兼容旧的无时区时间（按 UTC）和带时区时间"""
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def format_local(value, label: bool = False) -> str:
+    """UTC 存储时间转北京时间显示"""
+    if not value:
+        return ""
+    dt = _parse_dt(value) if isinstance(value, str) else value
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(ZoneInfo("Asia/Shanghai")).strftime("%Y-%m-%d %H:%M") + ("（北京时间）" if label else "")
 
 # 数据库文件路径：可通过环境变量 KAMI_DB_PATH 指定（便于 Zeabur 等平台挂载持久卷，如 /data/kami.db）
 DB_PATH = os.environ.get("KAMI_DB_PATH") or os.path.join(
@@ -77,17 +101,17 @@ def data_version() -> str:
     """数据版本号：卡密数/最大id/已用数 + 站点数/最大id，任一变化即代表数据有更新"""
     conn = get_conn()
     a = conn.execute(
-        "SELECT COUNT(*), IFNULL(MAX(id),0), IFNULL(SUM(status='used'),0) FROM cards"
+        "SELECT COUNT(*), IFNULL(MAX(id),0), IFNULL(SUM(status='used'),0), IFNULL(SUM(disabled=1),0) FROM cards"
     ).fetchone()
     b = conn.execute("SELECT COUNT(*), IFNULL(MAX(id),0) FROM sites").fetchone()
     conn.close()
-    return f"{a[0]}:{a[1]}:{a[2]}:{b[0]}:{b[1]}"
+    return f"{a[0]}:{a[1]}:{a[2]}:{a[3]}:{b[0]}:{b[1]}"
 
 
 def site_stats(domain: str) -> dict:
     """某个站点（含通用卡密）的数据概览"""
     conn = get_conn()
-    now = datetime.now().isoformat(timespec="seconds")
+    now = _utc_now().isoformat(timespec="seconds")
     row = conn.execute(
         """SELECT COUNT(*) total,
                   IFNULL(SUM(status='unused'),0) unused,
@@ -129,7 +153,7 @@ def create_cards(count: int, duration_days: int, note: str = "", site_domain: st
     """生成卡密。duration_days=天；duration_min=额外的分钟数（小时/分钟卡用）"""
     conn = get_conn()
     codes = []
-    now = datetime.now().isoformat(timespec="seconds")
+    now = _utc_now().isoformat(timespec="seconds")
     for _ in range(min(max(count, 1), 500)):
         code = generate_code()
         conn.execute(
@@ -154,7 +178,7 @@ def create_custom_cards(raw_codes=None, duration_days: int = 0, note: str = "",
     返回 (created: list[str], skipped: list[str])"""
     conn = get_conn()
     created, skipped = [], []
-    now = datetime.now().isoformat(timespec="seconds")
+    now = _utc_now().isoformat(timespec="seconds")
     for raw in (raw_codes or []):
         code = (raw or "").strip()
         if not code or len(code) > 64:
@@ -235,7 +259,7 @@ def extend_card(card_id: int, days: int = 0, hours: int = 0, minutes: int = 0):
         return True, f"已延长 {duration_text(0, total)}，现在有效期：{duration_text(row['duration_days'], mins)}"
     # 已使用：续期从「当前操作时间」算起，而不是从旧的到期时间叠加。
     # 这样即使卡密已经过期，续期后也是从现在重新开始计算，不会一续期还是过期。
-    now = datetime.now()
+    now = _utc_now()
     new_exp = now + timedelta(minutes=total)
     conn.execute("UPDATE cards SET expire_at=? WHERE id=?", (new_exp.isoformat(timespec="seconds"), card_id))
     conn.commit()
@@ -244,7 +268,7 @@ def extend_card(card_id: int, days: int = 0, hours: int = 0, minutes: int = 0):
         import backup; backup.mark_dirty()
     except Exception:
         pass
-    return True, f"已从当前时间续期 {duration_text(0, total)}，新到期时间：{new_exp.strftime('%Y-%m-%d %H:%M')}"
+    return True, f"已从当前时间续期 {duration_text(0, total)}，新到期时间：{format_local(new_exp.isoformat(timespec='seconds'), True)}"
 
 def _fp(device: str) -> str:
     """取设备标识中的硬件指纹部分"""
@@ -355,7 +379,7 @@ def check_card(code: str, domain: str | None = None, device: str = ""):
         if not exp:
             return True, "永久有效", None, "ok"
         try:
-            if datetime.fromisoformat(exp) > datetime.now():
+            if _parse_dt(exp) > _utc_now():
                 return True, "卡密有效", exp, "ok"
         except ValueError:
             pass
@@ -378,7 +402,7 @@ def verify_card(code: str, user: str = "", domain: str | None = None, device: st
     if row["site_domain"] and domain and row["site_domain"] != domain:
         conn.close()
         return False, f"该卡密仅限 {row['site_domain']} 使用", None, "limit"
-    now = datetime.now()
+    now = _utc_now()
     if row["status"] == "used":
         bad = _device_ok(row, device)
         if bad:
@@ -388,7 +412,7 @@ def verify_card(code: str, user: str = "", domain: str | None = None, device: st
         exp = row["expire_at"]
         if exp:
             try:
-                if datetime.fromisoformat(exp) <= now:
+                if _parse_dt(exp) <= now:
                     conn.close()
                     return False, "卡密已过期", None, "expired"
             except ValueError:
@@ -450,9 +474,12 @@ def list_cards(status: str | None = None, q: str | None = None, domain: str | No
     conn = get_conn()
     sql = "SELECT * FROM cards WHERE 1=1"
     params: list = []
-    if status in ("unused", "used"):
-        sql += " AND status=?"
-        params.append(status)
+    if status in ("unused", "used", "disabled"):
+        if status == "disabled":
+            sql += " AND disabled=1"
+        else:
+            sql += " AND status=?"
+            params.append(status)
     if domain == "__none__":
         sql += " AND (site_domain IS NULL OR site_domain='')"
     elif domain:
@@ -465,7 +492,7 @@ def list_cards(status: str | None = None, q: str | None = None, domain: str | No
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
     conn.close()
     # 动态过期
-    now = datetime.now()
+    now = _utc_now()
     for r in rows:
         r["is_disabled"] = bool(r.get("disabled") or 0)
         r["is_expired"] = bool(
@@ -489,7 +516,7 @@ def list_cards(status: str | None = None, q: str | None = None, domain: str | No
 
 def _expired(exp: str, now) -> bool:
     try:
-        return datetime.fromisoformat(exp) <= now
+        return _parse_dt(exp) <= now
     except ValueError:
         return False
 
@@ -662,7 +689,7 @@ def list_sites():
             s["unlock_mode"] = DEFAULT_MODE
         s["lang"] = s.get("lang") or ""
     # 每个网站的卡密统计（含全网通用卡密在其上的激活数）
-    now = datetime.now()
+    now = _utc_now()
     for s in rows:
         conn = get_conn()
         s["bound_total"] = conn.execute(
@@ -682,7 +709,7 @@ def list_sites():
         s["last_active"] = last
         s["is_expired_active"] = bool(
             last and any(
-                r["expire_at"] and datetime.fromisoformat(r["expire_at"]) <= now
+                r["expire_at"] and _parse_dt(r["expire_at"]) <= now
                 for r in conn.execute(
                     "SELECT expire_at FROM cards WHERE status='used' AND site_domain=?", (s["domain"],)
                 ).fetchall()
@@ -758,7 +785,7 @@ def add_site(raw_domain: str, note: str = "", unlock_mode: str | None = None, la
         (
             domain,
             (note or "").strip() or None,
-            datetime.now().isoformat(timespec="seconds"),
+            _utc_now().isoformat(timespec="seconds"),
             mode,
             (lang or "").strip() or None,
         ),
@@ -797,6 +824,41 @@ def set_max_devices(card_id: int, max_devices: int):
     except Exception:
         pass
     return True, "设备上限已更新"
+
+
+def add_card_device(card_id: int, device: str):
+    """后台手动给卡密添加一台设备；已满时自动把设备上限 +1"""
+    device = (device or "").strip()
+    if not device:
+        return False, "请填写设备标识"
+    conn = get_conn()
+    row = conn.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False, "卡密不存在"
+    if row["disabled"]:
+        conn.close()
+        return False, "卡密已停用，请先启用"
+    devs = _dev_list(row)
+    if device in devs:
+        conn.close()
+        return False, "该设备已经绑定过了"
+    limit = int(row["max_devices"] or 0)
+    if limit and len(devs) >= limit:
+        limit = len(devs) + 1
+    devs.append(device)
+    conn.execute(
+        "UPDATE cards SET devices=?, device=COALESCE(device,?), max_devices=?, multi_device=? WHERE id=?",
+        ("||".join(devs), device, limit, 1 if limit else 0, card_id),
+    )
+    conn.commit()
+    conn.close()
+    try:
+        import backup; backup.mark_dirty()
+    except Exception:
+        pass
+    text = "不限设备" if limit == 0 else f"{len(devs)}/{limit} 台"
+    return True, f"设备已添加，当前 {text}"
 
 
 def unbind_device(card_id: int, device: str):

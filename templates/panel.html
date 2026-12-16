@@ -89,8 +89,8 @@ function load(){
     if(!d.cards.length){tb.innerHTML='<tr><td colspan="6" class="empty">还没有卡密，用上面的表单生成</td></tr>';return;}
     var h='';
     d.cards.forEach(function(c){
-      var st=c.status==='unused'?'<span class="tag t-no">未使用</span>':(c.expired?'<span class="tag t-ex">已过期</span>':'<span class="tag t-ok">使用中</span>');
-      h+='<tr><td class="code">'+esc(c.code)+'</td><td>'+st+'</td><td>'+(c.days||'永久')+'</td><td>'+fmt(c.expire)+'</td><td>'+esc(c.by||'—')+'</td><td>'+esc(c.note||'')+'</td></tr>';
+      var st=c.disabled?'<span class="tag" style="background:#e5e7eb;color:#4b5563">已停用</span>':(c.status==='unused'?'<span class="tag t-no">未使用</span>':(c.expired?'<span class="tag t-ex">已过期</span>':'<span class="tag t-ok">使用中</span>'));
+      h+='<tr><td class="code">'+esc(c.code)+'</td><td>'+st+'</td><td>'+(c.days||'永久')+'</td><td>'+esc(c.expire_text||fmt(c.expire))+'</td><td>'+esc(c.by||'—')+'</td><td>'+esc(c.note||'')+'</td></tr>';
     });
     tb.innerHTML=h;
   });

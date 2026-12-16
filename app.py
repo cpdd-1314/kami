@@ -1,6 +1,5 @@
 """网站卡密系统 - FastAPI 主应用"""
 import secrets
-from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Form, Cookie
@@ -77,13 +76,8 @@ def check_rate(ip: str) -> bool:
 
 
 def fmt_time(s: str | None) -> str:
-    """2026-11-09T17:37:31 → 2026-11-09 17:37"""
-    if not s:
-        return ""
-    try:
-        return datetime.fromisoformat(s).strftime("%Y-%m-%d %H:%M")
-    except ValueError:
-        return s
+    """UTC 存储时间 → 北京时间显示"""
+    return db.format_local(s)
 
 
 def card_view(r: dict) -> dict:
@@ -102,7 +96,7 @@ def card_view(r: dict) -> dict:
             remain = "已过期"
         else:
             try:
-                total_min = int((datetime.fromisoformat(expire_at) - datetime.now()).total_seconds() // 60)
+                total_min = int((db._parse_dt(expire_at) - db._utc_now()).total_seconds() // 60)
                 d, rest = divmod(max(total_min, 0), 1440)
                 h, m = divmod(rest, 60)
                 remain = "剩 " + (f"{d} 天 " if d else "") + (f"{h} 小时 " if h else "") + (f"{m} 分" if m or (not d and not h) else "")
@@ -181,6 +175,7 @@ async def panel_data(request: Request, token: str = Form("")):
                 "code": c["code"], "status": c["status"],
                 "days": db.duration_text(c["duration_days"], c.get("duration_min", 0)),
                 "expire": c["expire_at"], "expired": c["is_expired"],
+                "disabled": c["is_disabled"], "expire_text": fmt_time(c["expire_at"]),
                 "by": c["used_by"], "note": c["note"],
             }
             for c in cards[:500]
@@ -307,7 +302,7 @@ def _app_resp(ok: bool, key: str, expire_at, message: str) -> JSONResponse:
             "expire_at": expire_at,
             "expire_text": (
                 "永久有效" if (ok and not expire_at)
-                else (str(expire_at).replace("T", " ")[:16] if expire_at else "")
+                else (db.format_local(expire_at, True) if expire_at else "")
             ),
             "days_left": _days_left(expire_at),
         }
@@ -318,7 +313,7 @@ def _days_left(expire_at):
     if not expire_at:
         return None
     try:
-        delta = datetime.fromisoformat(str(expire_at)) - datetime.now()
+        delta = db._parse_dt(str(expire_at)) - db._utc_now()
         return max(0, delta.days)
     except ValueError:
         return None
@@ -512,6 +507,16 @@ async def admin_max_devices(card_id: int, kami_session: str | None = Cookie(None
     if not require_auth(kami_session):
         return JSONResponse({"ok": False, "message": "未登录"}, status_code=401)
     ok, msg = db.set_max_devices(card_id, max_devices)
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/admin/add-device/{card_id}")
+async def admin_add_device(card_id: int, kami_session: str | None = Cookie(None),
+                           device: str = Form("")):
+    """手动给卡密加一台设备；设备数已满时自动把上限 +1"""
+    if not require_auth(kami_session):
+        return JSONResponse({"ok": False, "message": "未登录"}, status_code=401)
+    ok, msg = db.add_card_device(card_id, fix_enc(device))
     return {"ok": ok, "message": msg}
 
 
