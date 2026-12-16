@@ -498,10 +498,30 @@ async def extend(card_id: int, kami_session: str | None = Cookie(None),
 
 @app.post("/admin/toggle/{card_id}")
 async def toggle_card(card_id: int, kami_session: str | None = Cookie(None), disabled: int = Form(1)):
-    """停用 / 启用卡密：客户端下次心跳（默认 5 秒）即锁屏"""
+    """停用 / 启用卡密：客户端回到前台或下次复核（≤30 秒）即锁屏"""
     if not require_auth(kami_session):
         return JSONResponse({"ok": False, "message": "未登录"}, status_code=401)
     ok, msg = db.set_disabled(card_id, bool(disabled))
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/admin/max-devices/{card_id}")
+async def admin_max_devices(card_id: int, kami_session: str | None = Cookie(None),
+                            max_devices: int = Form(1)):
+    """调整单张卡密的设备上限（0 = 不限），发出去后也能加设备。"""
+    if not require_auth(kami_session):
+        return JSONResponse({"ok": False, "message": "未登录"}, status_code=401)
+    ok, msg = db.set_max_devices(card_id, max_devices)
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/admin/unbind/{card_id}")
+async def admin_unbind(card_id: int, kami_session: str | None = Cookie(None),
+                       device: str = Form("")):
+    """解绑卡密的一台设备；device=__all__ 清空全部。"""
+    if not require_auth(kami_session):
+        return JSONResponse({"ok": False, "message": "未登录"}, status_code=401)
+    ok, msg = db.unbind_device(card_id, device)
     return {"ok": ok, "message": msg}
 
 
