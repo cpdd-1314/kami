@@ -159,6 +159,7 @@
           <td class="site-cell" title="{{ c.site_domain or '' }}">{{ c.site_domain or '全网通用' }}</td>
           <td>
             <button class="ext" data-id="{{ c.id }}" data-code="{{ c.code }}">续期</button>
+            <button class="dev" data-id="{{ c.id }}" data-code="{{ c.code }}" data-max="{{ c.max_devices }}" data-devices="{{ c.devices or '' }}">设备</button>
             <button class="tgl {{ 'on' if c.is_disabled else '' }}" data-id="{{ c.id }}" data-disabled="{{ 1 if c.is_disabled else 0 }}">{{ '启用' if c.is_disabled else '停用' }}</button>
             <button class="del" data-id="{{ c.id }}">删除</button>
           </td>
@@ -491,7 +492,7 @@ document.querySelectorAll('.tgl').forEach(function (btn) {
   btn.onclick = function () {
     var now = btn.dataset.disabled === '1';
     var next = now ? 0 : 1;
-    var tip = now ? '确定启用该卡密？' : '停用后，使用该卡密的网站/软件会在 5 秒内锁屏。确定停用？';
+    var tip = now ? '确定启用该卡密？' : '停用后，使用该卡密的 App 会在回到前台时立即锁屏，或最迟 30 秒内锁屏。确定停用？';
     uiConfirm ? uiConfirm(tip, function () {
       fetch('/admin/toggle/' + btn.dataset.id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'disabled=' + next })
         .then(function (r) { return r.json(); })
@@ -507,7 +508,7 @@ document.querySelectorAll('.del').forEach(function (btn) {
 });
 document.querySelectorAll('.ext').forEach(function (btn) {
   btn.onclick = function () {
-    uiPrompt('给卡密 ' + (btn.dataset.code || '') + ' 续期。可同时填多种单位，例如 天填1、小时填12 表示加 1 天 12 小时；已激活的卡密会从当前到期时间往后加：', '卡密续期', '', function (txt) {
+    uiPrompt('给卡密 ' + (btn.dataset.code || '') + ' 续期。可同时填多种单位，例如 天填1、小时填12 表示加 1 天 12 小时。\n\n注意：续期从「当前操作时间」算起（现在 + 续期时长），不再叠加旧到期时间；已过期的卡续期后会从现在重新生效。', '卡密续期', '', function (txt) {
       // 支持在输入框里直接写：1天12小时30分 / 2d / 90m 等
       var s = (txt || '').trim();
       if (!s) return;
@@ -532,6 +533,42 @@ document.querySelectorAll('.ext').forEach(function (btn) {
           else uiAlert(d.message || '续期失败', '续期失败');
         })
         .catch(function () { btn.disabled = false; uiAlert('网络错误，请重试', '请求失败'); });
+    });
+  };
+});
+// 设备管理：调整设备上限 + 查看/解绑已绑定设备
+document.querySelectorAll('.dev').forEach(function (btn) {
+  btn.onclick = function () {
+    var id = btn.dataset.id;
+    var devs = (btn.dataset.devices || '').split('||').filter(function (x) { return x; });
+    var lines = ['卡密：' + (btn.dataset.code || ''), '当前设备上限：' + (btn.dataset.max === '0' ? '不限' : btn.dataset.max + ' 台'),
+                 '已绑定设备：' + (devs.length ? devs.length + ' 台' : '无')];
+    devs.forEach(function (d, i) { lines.push('  ' + (i + 1) + '. ' + d); });
+    var tip = lines.join('\n') + '\n\n输入新的设备上限（0=不限，留空=不修改）；如果要解绑全部设备，输入 clear：';
+    uiPrompt(tip, '设备管理', '', function (txt) {
+      var s = (txt || '').trim();
+      if (!s) {
+        // 没输入新上限：若已绑定设备则询问是否全部解绑
+        if (devs.length && confirm('确定解绑这台卡密的全部 ' + devs.length + ' 台设备？')) {
+          fetch('/admin/unbind/' + id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'device=__all__' })
+            .then(function (r) { return r.json(); }).then(function (d) { uiAlert(d.message || '已解绑', '完成', function () { location.reload(); }); });
+        }
+        return;
+      }
+      if (s.toLowerCase() === 'clear') {
+        fetch('/admin/unbind/' + id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'device=__all__' })
+          .then(function (r) { return r.json(); }).then(function (d) { uiAlert(d.message || '已解绑', '完成', function () { location.reload(); }); });
+        return;
+      }
+      var val = parseInt(s, 10);
+      if (isNaN(val) || val < 0) { uiAlert('请输入 0 或正整数', '格式不对'); return; }
+      btn.disabled = true;
+      fetch('/admin/max-devices/' + id, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'max_devices=' + val })
+        .then(function (r) { return r.json(); }).then(function (d) {
+          btn.disabled = false;
+          if (d.ok) uiAlert(d.message + '（发出去后也能随时加设备）', '成功', function () { location.reload(); });
+          else uiAlert(d.message || '失败', '失败');
+        }).catch(function () { btn.disabled = false; uiAlert('网络错误', '失败'); });
     });
   };
 });
