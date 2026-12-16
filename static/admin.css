@@ -71,6 +71,7 @@ th { color: #8a8fa8; font-weight: 600; background: #fafbff; }
 .tag-used { background: #dbeafe; color: #1d4ed8; }
 .tag-expired { background: #fee2e2; color: #b91c1c; }
 .ext { background: #e0e7ff; color: #4338ca; border: none; padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; margin-right: 4px; white-space: nowrap; }
+.dev { background: #ccfbf1; color: #0f766e; border: none; padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; margin-right: 4px; white-space: nowrap; }
 .del { background: #fee2e2; color: #b91c1c; border: none; padding: 5px 12px; border-radius: 6px; cursor: pointer; font-size: 12px; white-space: nowrap; }
 .empty { color: #8a8fa8; text-align: center; padding: 24px; }
 .panel code { background: #f1f2fb; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
@@ -157,7 +158,7 @@ th { color: #8a8fa8; font-weight: 600; background: #fafbff; }
   .filter-row button { flex: 1 1 100%; padding: 11px; }
   th, td { padding: 8px; font-size: 12.5px; white-space: nowrap; }
   .tag { padding: 2px 7px; font-size: 11.5px; }
-  .del, .ext, .sitelink, .delsite, .themebtn { padding: 6px 10px !important; font-size: 12px !important; }
+  .del, .ext, .dev, .sitelink, .delsite, .themebtn { padding: 6px 10px !important; font-size: 12px !important; }
 }
 
 /* ===== 网站设置：下拉选择 ===== */
