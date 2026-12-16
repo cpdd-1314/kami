@@ -233,16 +233,10 @@ def extend_card(card_id: int, days: int = 0, hours: int = 0, minutes: int = 0):
         except Exception:
             pass
         return True, f"已延长 {duration_text(0, total)}，现在有效期：{duration_text(row['duration_days'], mins)}"
-    # 已使用
-    exp = row["expire_at"]
-    if not exp:
-        conn.close()
-        return False, "该卡密已激活为永久有效，无需续期"
-    try:
-        new_exp = datetime.fromisoformat(exp) + timedelta(minutes=total)
-    except ValueError:
-        conn.close()
-        return False, "卡密到期时间异常，无法续期"
+    # 已使用：续期从「当前操作时间」算起，而不是从旧的到期时间叠加。
+    # 这样即使卡密已经过期，续期后也是从现在重新开始计算，不会一续期还是过期。
+    now = datetime.now()
+    new_exp = now + timedelta(minutes=total)
     conn.execute("UPDATE cards SET expire_at=? WHERE id=?", (new_exp.isoformat(timespec="seconds"), card_id))
     conn.commit()
     conn.close()
@@ -250,7 +244,7 @@ def extend_card(card_id: int, days: int = 0, hours: int = 0, minutes: int = 0):
         import backup; backup.mark_dirty()
     except Exception:
         pass
-    return True, f"已延长 {duration_text(0, total)}，新到期时间：{new_exp.strftime('%Y-%m-%d %H:%M')}"
+    return True, f"已从当前时间续期 {duration_text(0, total)}，新到期时间：{new_exp.strftime('%Y-%m-%d %H:%M')}"
 
 def _fp(device: str) -> str:
     """取设备标识中的硬件指纹部分"""
@@ -777,3 +771,54 @@ def add_site(raw_domain: str, note: str = "", unlock_mode: str | None = None, la
     except Exception:
         pass
     return True, "添加成功", dict(row) if row else None
+
+
+# ---------------------------------------------------------------------------
+# 卡密设备管理：生成后可随时调整设备上限、查看/解绑已绑定设备
+# ---------------------------------------------------------------------------
+def set_max_devices(card_id: int, max_devices: int):
+    """调整单张卡密的设备上限。0 = 不限设备。
+
+    注意：调小不会自动解绑已超出的设备，但再次校验时超出的设备会被拒绝，
+    管理员可用 unbind_device 手动解绑。
+    """
+    conn = get_conn()
+    if not conn.execute("SELECT 1 FROM cards WHERE id=?", (card_id,)).fetchone():
+        conn.close()
+        return False, "卡密不存在"
+    conn.execute(
+        "UPDATE cards SET max_devices=?, multi_device=? WHERE id=?",
+        (max(0, int(max_devices)), 1 if max_devices else 0, card_id),
+    )
+    conn.commit()
+    conn.close()
+    try:
+        import backup; backup.mark_dirty()
+    except Exception:
+        pass
+    return True, "设备上限已更新"
+
+
+def unbind_device(card_id: int, device: str):
+    """解绑卡密的一台设备；device 传 '__all__' 清空全部。"""
+    conn = get_conn()
+    row = conn.execute("SELECT devices, device FROM cards WHERE id=?", (card_id,)).fetchone()
+    if not row:
+        conn.close()
+        return False, "卡密不存在"
+    devs = _dev_list(row)
+    if device == "__all__":
+        remain = []
+    else:
+        remain = [d for d in devs if d != device]
+    conn.execute(
+        "UPDATE cards SET devices=?, device=? WHERE id=?",
+        ("||".join(remain), remain[0] if remain else None, card_id),
+    )
+    conn.commit()
+    conn.close()
+    try:
+        import backup; backup.mark_dirty()
+    except Exception:
+        pass
+    return True, f"已解绑，剩余 {len(remain)} 台设备"
